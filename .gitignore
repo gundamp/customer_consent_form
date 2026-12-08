@@ -1,3 +1,2 @@
-# Google OAuth client file used by get_drive_token.py - never commit
-client_secret*.json
+# Local Streamlit secrets - never commit
 .streamlit/secrets.toml

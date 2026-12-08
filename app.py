@@ -8,12 +8,10 @@ import streamlit as st
 import pandas as pd
 from datetime import datetime, date
 import re
-import io
+import base64
+import requests
 import gspread
 from google.oauth2.service_account import Credentials
-from google.oauth2.credentials import Credentials as UserCredentials
-from googleapiclient.discovery import build
-from googleapiclient.http import MediaIoBaseUpload
 
 #from streamlit_js_eval import streamlit_js_eval, get_geolocation
 
@@ -54,25 +52,14 @@ sheet_backup = connect_to_gsheet(creds, SPREADSHEET_NAME, sheet_name = SHEET_NAM
 
 
 # --- For image uploads -----------------------------------------------------
-# Photos are uploaded as YOUR Google account (OAuth), not the service account,
-# because service accounts can't store files in a personal (non-Workspace) Drive.
-# Run get_drive_token.py once on your computer to get these secrets:
-#   [google_drive_oauth]
-#   client_id = "..."
-#   client_secret = "..."
-#   refresh_token = "..."
-#   folder_id = "..."
-drive_oauth = st.secrets["google_drive_oauth"]
-folder_id = drive_oauth["folder_id"]
-drive_creds = UserCredentials(
-    token=None,
-    refresh_token=drive_oauth["refresh_token"],
-    token_uri="https://oauth2.googleapis.com/token",
-    client_id=drive_oauth["client_id"],
-    client_secret=drive_oauth["client_secret"],
-    scopes=["https://www.googleapis.com/auth/drive.file"],
-)
-drive_service = build("drive", "v3", credentials=drive_creds, cache_discovery=False)
+# Photos are sent to a Google Apps Script web app (apps_script.gs in this repo)
+# that runs as YOUR Google account and saves them into your Drive folder.
+# (Service accounts can't store files in a personal, non-Workspace Drive.)
+# Streamlit secrets needed:
+#   [photo_upload]
+#   script_url = "https://script.google.com/macros/s/.../exec"
+#   secret = "the same password you set as UPLOAD_SECRET in the script"
+photo_upload = st.secrets["photo_upload"]
 
 ALLOWED_IMG = ["png", "jpg", "jpeg", "heic"]
 
@@ -81,18 +68,23 @@ def safe_part(text):
     return re.sub(r"[^A-Za-z0-9_-]+", "-", str(text)).strip("-") or "unknown"
 
 def upload_to_drive(uploaded_file, new_name):
-    """Upload a Streamlit UploadedFile to the Drive folder. Returns a view link."""
-    media = MediaIoBaseUpload(
-        io.BytesIO(uploaded_file.getvalue()),
-        mimetype=uploaded_file.type or "application/octet-stream",
-        resumable=False,
-    )
-    created = drive_service.files().create(
-        body={"name": new_name, "parents": [folder_id]},
-        media_body=media,
-        fields="id, webViewLink",
-    ).execute()
-    return created["webViewLink"]
+    """Send a Streamlit UploadedFile to the Apps Script uploader. Returns a Drive view link."""
+    payload = {
+        "secret": photo_upload["secret"],
+        "filename": new_name,
+        "mimeType": uploaded_file.type or "application/octet-stream",
+        "data": base64.b64encode(uploaded_file.getvalue()).decode("ascii"),
+    }
+    resp = requests.post(photo_upload["script_url"], json=payload, timeout=60)
+    resp.raise_for_status()
+    try:
+        result = resp.json()
+    except ValueError:
+        raise RuntimeError("Uploader didn't return JSON - check the Apps Script deployment "
+                           "('Execute as: Me', 'Who has access: Anyone').")
+    if not result.get("ok"):
+        raise RuntimeError(result.get("error", "Unknown upload error"))
+    return result["url"]
 
 def id_file_name(kind, uploaded_file):
     ext = uploaded_file.name.rsplit(".", 1)[-1].lower() if "." in uploaded_file.name else "jpg"
