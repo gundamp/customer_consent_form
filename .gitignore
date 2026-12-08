@@ -1,0 +1,3 @@
+# Google OAuth client file used by get_drive_token.py - never commit
+client_secret*.json
+.streamlit/secrets.toml

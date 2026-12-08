@@ -4,3 +4,5 @@ gspread
 oauth2client
 streamlit_js_eval
 pydrive
+google-auth
+google-api-python-client

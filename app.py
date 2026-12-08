@@ -8,12 +8,12 @@ import streamlit as st
 import pandas as pd
 from datetime import datetime, date
 import re
+import io
 import gspread
-from oauth2client.service_account import ServiceAccountCredentials
-
-from pydrive.auth import GoogleAuth
-from pydrive.drive import GoogleDrive
-import os
+from google.oauth2.service_account import Credentials
+from google.oauth2.credentials import Credentials as UserCredentials
+from googleapiclient.discovery import build
+from googleapiclient.http import MediaIoBaseUpload
 
 #from streamlit_js_eval import streamlit_js_eval, get_geolocation
 
@@ -29,16 +29,14 @@ import os
 
 # --- Google Sheets config ---------------------------------------------------
 scope = [
-    "https://spreadsheets.google.com/feeds",
     "https://www.googleapis.com/auth/spreadsheets",
-    "https://www.googleapis.com/auth/drive.file",
     "https://www.googleapis.com/auth/drive"
 ]
 
 # Load credentials from Streamlit secrets
-creds = ServiceAccountCredentials.from_json_keyfile_dict(
+creds = Credentials.from_service_account_info(
     dict(st.secrets["gcp_service_account"]),
-    scope
+    scopes=scope
 )
 
 def connect_to_gsheet(creds, spreadsheet_name, sheet_name):
@@ -56,11 +54,50 @@ sheet_backup = connect_to_gsheet(creds, SPREADSHEET_NAME, sheet_name = SHEET_NAM
 
 
 # --- For image uploads -----------------------------------------------------
-folder_id = st.secrets["drive_folder_id"]
+# Photos are uploaded as YOUR Google account (OAuth), not the service account,
+# because service accounts can't store files in a personal (non-Workspace) Drive.
+# Run get_drive_token.py once on your computer to get these secrets:
+#   [google_drive_oauth]
+#   client_id = "..."
+#   client_secret = "..."
+#   refresh_token = "..."
+#   folder_id = "..."
+drive_oauth = st.secrets["google_drive_oauth"]
+folder_id = drive_oauth["folder_id"]
+drive_creds = UserCredentials(
+    token=None,
+    refresh_token=drive_oauth["refresh_token"],
+    token_uri="https://oauth2.googleapis.com/token",
+    client_id=drive_oauth["client_id"],
+    client_secret=drive_oauth["client_secret"],
+    scopes=["https://www.googleapis.com/auth/drive.file"],
+)
+drive_service = build("drive", "v3", credentials=drive_creds, cache_discovery=False)
 
-gauth = GoogleAuth()
-gauth.credentials = creds
-drive = GoogleDrive(gauth)
+ALLOWED_IMG = ["png", "jpg", "jpeg", "heic"]
+
+def safe_part(text):
+    """Make text safe for a file name."""
+    return re.sub(r"[^A-Za-z0-9_-]+", "-", str(text)).strip("-") or "unknown"
+
+def upload_to_drive(uploaded_file, new_name):
+    """Upload a Streamlit UploadedFile to the Drive folder. Returns a view link."""
+    media = MediaIoBaseUpload(
+        io.BytesIO(uploaded_file.getvalue()),
+        mimetype=uploaded_file.type or "application/octet-stream",
+        resumable=False,
+    )
+    created = drive_service.files().create(
+        body={"name": new_name, "parents": [folder_id]},
+        media_body=media,
+        fields="id, webViewLink",
+    ).execute()
+    return created["webViewLink"]
+
+def id_file_name(kind, uploaded_file):
+    ext = uploaded_file.name.rsplit(".", 1)[-1].lower() if "." in uploaded_file.name else "jpg"
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    return f"{stamp}_{safe_part(location)}_{safe_part(full_name)}_{kind}.{ext}"
 
 
 
@@ -163,32 +200,7 @@ elif underage_other:
     #guardian_relationship = st.text_input("Relationship to Minor")
     guardian_id_type = st.selectbox("Guardian's ID Type", ["Driver's License", "Passport", "Photo ID", "Other"])
     guardian_id_no = st.text_input("Guardian's ID Number")
-
-# --- Image Upload Section ---------------------------------------------------
-    #st.title("Upload Image to Google Drive")
-    st.markdown("#### ID Photo Upload")
-    with st.form("upload_id_photo"):
-        uploaded_id = st.file_uploader("Upload ID Photo", type = ["png", "PNG", "jpg", "JPG", "jpeg", "JPEG"])
-        submit_id = st.form_submit_button("Upload")
-
-        if uploaded_id and submit_id:
-        # Save to temp file
-            with open(uploaded_id.name, "wb") as f:
-                f.write(uploaded_id.getbuffer())
-
-        # Upload to Google Drive
-            file_drive = drive.CreateFile({
-                'title': uploaded_id.name,
-                'parents': [{"id": folder_id}]
-            })
-            file_drive.SetContentFile(uploaded_id.name)
-            file_drive.Upload()
-
-        # Cleanup
-            os.remove(uploaded_id.name)
-
-            st.success(f"Uploaded: {uploaded_id.name}")
-            #st.markdown(f"[View on Google Drive]({file_drive['alternateLink']})")
+    # (Guardian ID photo upload is inside the main form below)
 
 # --- Consent Text -----------------------------------------------------------
 st.markdown("""
@@ -225,6 +237,13 @@ with st.form("consent_form", clear_on_submit = False):
     id_type = st.selectbox("ID Type", ["Driver's License", "Passport", "Photo ID", "Other"])
     id_number = st.text_input("ID Number")
     id_expiry_date = st.date_input("ID Expiry Date", datetime.today(), min_value = date.today(), max_value=date(2049,12,31))
+
+    # On phones/tablets this also offers "Take Photo" from the camera
+    id_photo = st.file_uploader("Upload a photo of your ID (optional)", type = ALLOWED_IMG, key = "id_photo")
+
+    guardian_id_photo = None
+    if underage_other:
+        guardian_id_photo = st.file_uploader("Upload a photo of Guardian's ID (optional)", type = ALLOWED_IMG, key = "guardian_id_photo")
     #artist = st.selectbox("Artist", ["Artist 1", "Artist 2", "Artist 3"])
     #placement = st.text_input("Placement (i.e. where)")
     #description = st.text_input("Description (P for Piercing)")
@@ -301,8 +320,26 @@ if submitted:
 
     elif underage_other and (not guardian_name or not guardian_id_type or not guardian_id_no):
         st.error("❌ Please fill out Guardian information.")
-        
+
     else:
+        # ID photos are optional. If one is given but fails to upload,
+        # the form is still recorded (with a blank link) and staff are warned.
+        id_photo_link = ""
+        guardian_photo_link = ""
+        for kind, photo in [("ID", id_photo), ("guardian-ID", guardian_id_photo)]:
+            if photo is None:
+                continue
+            try:
+                with st.spinner(f"Uploading {kind} photo..."):
+                    link = upload_to_drive(photo, id_file_name(kind, photo))
+                if kind == "ID":
+                    id_photo_link = link
+                else:
+                    guardian_photo_link = link
+            except Exception as e:
+                st.warning(f"⚠️ The {kind} photo couldn't be uploaded, but your form will still be saved. Please show your ID to staff.")
+                st.caption(f"Details: {e}")
+
         row = [
             date_of_consent.isoformat(),
             location,
@@ -338,8 +375,9 @@ if submitted:
             signature,
             guardian_name,
             guardian_id_type,
-            guardian_id_no
-        
+            guardian_id_no,
+            id_photo_link,          # new column: link to customer ID photo
+            guardian_photo_link     # new column: link to guardian ID photo
         ]
 
        
