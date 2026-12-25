@@ -199,7 +199,7 @@ elif underage_other:
     guardian_name = st.text_input("Guardian's Full Name")
     #guardian_relationship = st.text_input("Relationship to Minor")
     guardian_id_type = st.selectbox("Guardian's ID Type", ["Driver's License", "Passport", "Photo ID", "Other"])
-    guardian_id_no = st.text_input("Guardian's ID Number")
+    #guardian_id_no = st.text_input("Guardian's ID Number")   # removed: guardian ID photo is uploaded instead
     # (Guardian ID photo upload is inside the main form below)
 
 # --- Consent Text -----------------------------------------------------------
@@ -321,7 +321,7 @@ if submitted:
     elif price is None:
             st.error("Please enter the price.")
 
-    elif underage_other and (not guardian_name or not guardian_id_type or not guardian_id_no):
+    elif underage_other and (not guardian_name or not guardian_id_type):
         st.error("❌ Please fill out Guardian information.")
 
     elif not underage_other and id_photo is None:
