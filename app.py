@@ -239,11 +239,14 @@ with st.form("consent_form", clear_on_submit = False):
     #id_expiry_date = st.date_input("ID Expiry Date", datetime.today(), min_value = date.today(), max_value=date(2049,12,31))
 
     # On phones/tablets this also offers "Take Photo" from the camera
-    id_photo = st.file_uploader("Upload a photo of your ID (optional)", type = ALLOWED_IMG, key = "id_photo")
-
+    # Under-16 piercings: only the guardian's ID photo is asked for.
+    # Everyone else: only the customer's own ID photo.
+    id_photo = None
     guardian_id_photo = None
-    if underage_other:
-        guardian_id_photo = st.file_uploader("Upload a photo of Guardian's ID (optional)", type = ALLOWED_IMG, key = "guardian_id_photo")
+    if not underage_other:
+        id_photo = st.file_uploader("Upload a photo of your ID", type = ALLOWED_IMG, key = "id_photo")
+    else:
+        guardian_id_photo = st.file_uploader("Upload a photo of Guardian's ID", type = ALLOWED_IMG, key = "guardian_id_photo")
     #artist = st.selectbox("Artist", ["Artist 1", "Artist 2", "Artist 3"])
     #placement = st.text_input("Placement (i.e. where)")
     #description = st.text_input("Description (P for Piercing)")
@@ -321,9 +324,15 @@ if submitted:
     elif underage_other and (not guardian_name or not guardian_id_type or not guardian_id_no):
         st.error("❌ Please fill out Guardian information.")
 
+    elif not underage_other and id_photo is None:
+        st.error("❌ Please upload a photo of your ID.")
+
+    elif underage_other and guardian_id_photo is None:
+        st.error("❌ Please upload a photo of Guardian's ID.")
+
     else:
-        # ID photos are optional. If one is given but fails to upload,
-        # the form is still recorded (with a blank link) and staff are warned.
+        # ID photos are required. Upload them first; if an upload fails,
+        # nothing is saved to the sheet and the customer can press Submit again.
         id_photo_link = ""
         guardian_photo_link = ""
         for kind, photo in [("ID", id_photo), ("guardian-ID", guardian_id_photo)]:
@@ -337,8 +346,9 @@ if submitted:
                 else:
                     guardian_photo_link = link
             except Exception as e:
-                st.warning(f"⚠️ The {kind} photo couldn't be uploaded, but your form will still be saved. Please show your ID to staff.")
+                st.error(f"❌ The {kind} photo couldn't be uploaded, so your form has not been saved yet. Please press Submit again, or ask staff for help.")
                 st.caption(f"Details: {e}")
+                st.stop()
 
         row = [
             date_of_consent.isoformat(),
