@@ -199,7 +199,7 @@ elif underage_other:
     guardian_name = st.text_input("Guardian's Full Name")
     #guardian_relationship = st.text_input("Relationship to Minor")
     guardian_id_type = st.selectbox("Guardian's ID Type", ["Driver's License", "Passport", "Photo ID", "Other"])
-    guardian_id_no = st.text_input("Guardian's ID Number")
+    #guardian_id_no = st.text_input("Guardian's ID Number")   # removed: guardian ID photo is uploaded instead
     # (Guardian ID photo upload is inside the main form below)
 
 # --- Consent Text -----------------------------------------------------------
@@ -235,7 +235,7 @@ with st.form("consent_form", clear_on_submit = False):
         st.error("Phone number must be exactly 10 digits and start with 0.")
 
     id_type = st.selectbox("ID Type", ["Driver's License", "Passport", "Photo ID", "Other"])
-    id_number = st.text_input("ID Number")
+    #id_number = st.text_input("ID Number")   # removed: ID photo is uploaded instead
     #id_expiry_date = st.date_input("ID Expiry Date", datetime.today(), min_value = date.today(), max_value=date(2049,12,31))
 
     # On phones/tablets this also offers "Take Photo" from the camera
@@ -309,7 +309,7 @@ if submitted:
     elif dob_error:
         st.error("❌ Please select a valid Date of Birth.")
         
-    elif not location or not full_name or not email or not phone or not id_type or not id_number or not artist or not pay_method:
+    elif not location or not full_name or not email or not phone or not id_type or not artist or not pay_method:
         st.error("❌ Please complete all required fields.")
 
     elif not phone_valid:
@@ -321,7 +321,7 @@ if submitted:
     elif price is None:
             st.error("Please enter the price.")
 
-    elif underage_other and (not guardian_name or not guardian_id_type or not guardian_id_no):
+    elif underage_other and (not guardian_name or not guardian_id_type):
         st.error("❌ Please fill out Guardian information.")
 
     elif not underage_other and id_photo is None:
@@ -368,7 +368,7 @@ if submitted:
             phone,
             email,
             id_type,
-            id_number,
+            '',   # ID number (removed from form; kept blank so columns line up)
             #id_expiry_date.isoformat(),
             '',
             q_eat,
