@@ -7,7 +7,13 @@
 import streamlit as st
 import pandas as pd
 from datetime import datetime, date
+from zoneinfo import ZoneInfo
 import re
+import unicodedata
+
+# Streamlit Cloud's servers run on UTC, so always use Sydney time
+# (switches between AEDT +11 and AEST +10 automatically)
+SYDNEY = ZoneInfo("Australia/Sydney")
 import base64
 import requests
 import gspread
@@ -64,8 +70,10 @@ photo_upload = st.secrets["photo_upload"]
 ALLOWED_IMG = ["png", "jpg", "jpeg", "heic"]
 
 def safe_part(text):
-    """Make text safe for a file name."""
-    return re.sub(r"[^A-Za-z0-9_-]+", "-", str(text)).strip("-") or "unknown"
+    """Make text safe for a file name. Keeps letters in any language
+    (e.g. José, 王小明); spaces and symbols become "-"."""
+    text = unicodedata.normalize("NFC", str(text))
+    return re.sub(r"[^\w-]+", "-", text).strip("-") or "unknown"
 
 def upload_to_drive(uploaded_file, new_name):
     """Send a Streamlit UploadedFile to the Apps Script uploader. Returns a Drive view link."""
@@ -88,7 +96,7 @@ def upload_to_drive(uploaded_file, new_name):
 
 def id_file_name(kind, uploaded_file):
     ext = uploaded_file.name.rsplit(".", 1)[-1].lower() if "." in uploaded_file.name else "jpg"
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    stamp = datetime.now(SYDNEY).strftime("%Y%m%d-%H%M%S")
     return f"{stamp}_{safe_part(location)}_{safe_part(full_name)}_{kind}.{ext}"
 
 
@@ -115,7 +123,7 @@ st.markdown(
 #     key="dob"
 # )
 
-today = date.today()
+today = datetime.now(SYDNEY).date()
 
 dob_year = st.selectbox(
     "Birth Year",
@@ -278,7 +286,7 @@ with st.form("consent_form", clear_on_submit = False):
                 
                 """)
 
-    date_of_consent = st.date_input("Date of Consent", datetime.today())
+    date_of_consent = st.date_input("Date of Consent", today)
     #signature = st.text_area("Signature (please print your name)")
     signature = ""
 

@@ -6,3 +6,4 @@ streamlit_js_eval
 pydrive
 google-auth
 requests
+tzdata
